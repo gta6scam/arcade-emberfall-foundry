@@ -1,23 +1,24 @@
-// Keyboard + mouse input for Emberfall Foundry.
-// Tracks held keys, edge-triggered presses, and the mouse position
-// over the canvas. The game polls this once per frame, so controls
-// answer in the same frame the key goes down.
+// input.js — EMBERFALL FOUNDRY: keyboard + mouse, one job.
+// Tracks held keys and edge-triggered presses, plus the mouse position over the
+// canvas in game coordinates (1280×720 logical). The game reads this each frame;
+// nothing here knows about game rules.
+
+// Logical playfield size — every module uses these same constants.
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
 
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
     this.held = new Set();
     this.pressed = new Set();
-    this.mouseX = canvas.width / 2;
-    this.mouseY = canvas.height / 2;
-    this.mouseDown = false;
+    this.mouseX = VIEW_W / 2;
+    this.mouseY = VIEW_H - 120;
+    this.mouseActive = false;
     this.mouseClicked = false;
-    this.usingMouse = false;
 
     window.addEventListener('keydown', (e) => {
-      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
-        e.preventDefault();
-      }
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.key.toLowerCase());
       this.held.add(e.key.toLowerCase());
     });
@@ -26,52 +27,43 @@ export class Input {
     });
     canvas.addEventListener('mousemove', (e) => {
       const rect = canvas.getBoundingClientRect();
-      this.mouseX = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      this.mouseY = ((e.clientY - rect.top) / rect.height) * canvas.height;
-      this.usingMouse = true;
+      this.mouseX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
+      this.mouseY = ((e.clientY - rect.top) / rect.height) * VIEW_H;
+      this.mouseActive = true;
     });
     canvas.addEventListener('mousedown', (e) => {
-      this.mouseDown = true;
-      this.mouseClicked = true;
-      this.usingMouse = true;
       const rect = canvas.getBoundingClientRect();
-      this.mouseX = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      this.mouseY = ((e.clientY - rect.top) / rect.height) * canvas.height;
+      this.mouseX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
+      this.mouseY = ((e.clientY - rect.top) / rect.height) * VIEW_H;
+      this.mouseActive = true;
+      this.mouseClicked = true;
     });
-    window.addEventListener('mouseup', () => {
-      this.mouseDown = false;
-    });
+    // Losing the window must never leave a key stuck down.
     window.addEventListener('blur', () => {
       this.held.clear();
+      this.pressed.clear();
     });
-  }
-
-  isHeld(key) {
-    return this.held.has(key.toLowerCase());
   }
 
   // True only on the frame the key went down.
-  wasPressed(key) {
-    return this.pressed.has(key.toLowerCase());
+  wasPressed(...keys) {
+    return keys.some((k) => this.pressed.has(k));
   }
 
-  get left() {
-    return this.isHeld('arrowleft') || this.isHeld('a');
+  // True while the key is held.
+  isHeld(...keys) {
+    return keys.some((k) => this.held.has(k));
   }
 
-  get right() {
-    return this.isHeld('arrowright') || this.isHeld('d');
+  left() {
+    return this.isHeld('arrowleft', 'a');
   }
 
-  get vent() {
-    return this.wasPressed(' ') || this.wasPressed('v');
+  right() {
+    return this.isHeld('arrowright', 'd');
   }
 
-  get confirm() {
-    return this.wasPressed('enter') || this.wasPressed(' ');
-  }
-
-  // Consume the edge-triggered presses at the end of the frame.
+  // Edge-triggered presses are consumed at the end of each frame by the main loop.
   endFrame() {
     this.pressed.clear();
     this.mouseClicked = false;

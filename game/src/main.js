@@ -1,171 +1,249 @@
-// Bootstrap for Emberfall Foundry: canvas setup, the fixed-timestep
-// loop, and the deterministic screenshot states used by the maker's
-// own capture script (?shot=cover|title|choice|end). The shot hooks
-// only arrange state — they never change how the game plays.
+// main.js — EMBERFALL FOUNDRY: boot, frame loop, and staged screenshot scenes.
+// One job: wire the modules together and run the game. All rules live in game.js,
+// all drawing in render.js/hud.js/screens.js — this file only starts the loop,
+// routes the frame to the right screen, and builds the four staged scenes
+// (?shot=cover|coverB|title|choice|end&seed=N) that the screenshots are taken from.
 
 import { Game } from './game.js';
-import { makeEmber, makeCoreEmber, makeBoss, makeSpark } from './entities.js';
-import { makeRng, range } from './rng.js';
-import { DIFFICULTIES, RELICS, realmForWave } from './data.js';
-import { presentationById } from './present.js';
+import { Input, VIEW_W, VIEW_H } from './input.js';
+import { AudioSys } from './audio.js';
+import { drawWorld } from './render.js';
+import { drawHud } from './hud.js';
+import { drawTitle, drawDraft, drawOver } from './screens.js';
+import { makeRng, hashSeed } from './rng.js';
+import { makeEmber, makeSlag, makeFloatText } from './entities.js';
+import { realmForWave } from './data-realms.js';
+import { bossForWave } from './data-bosses.js';
+import { Boss } from './boss.js';
+import { gradeFor } from './game.js';
 
 const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const input = new Input(canvas);
+const audio = new AudioSys();
+const game = new Game(audio);
+
+// First gesture unlocks audio (browser autoplay rule) — any key or click.
+const unlock = () => audio.ensure();
+window.addEventListener('keydown', unlock, { once: false });
+window.addEventListener('mousedown', unlock, { once: false });
+
+// --- staged scenes -------------------------------------------------------------
+// ?shot=cover   wave-8 climax: SUNFORGE TITAN phase 3/3, combo ×6, 6-digit score.
+// ?shot=coverB  wave-11 variant: SLAG GOLEM tier 2 phase 3/3, different realm.
+// ?shot=title   the title screen with GOAL / WIN / LOSE / HOW TO PLAY.
+// ?shot=choice  the relic draft after wave 5 (a real choice, three cards).
+// ?shot=end     game over: grade + full stats + RUN AGAIN.
+// &seed=N pins the scene's RNG so the same URL renders the same frame.
 const params = new URLSearchParams(window.location.search);
-const presentId = params.get('present') || '3da'; // duel winner: 3D-A deep perspective
-const shot = params.get('shot') || '';
+const shot = params.get('shot');
+const seed = params.has('seed') ? Number(params.get('seed')) || 7 : 7;
 
-const game = new Game(canvas, { present: presentId });
-game.present = presentationById(presentId);
-// Exposed for the maker's own playtest harness only.
-window.__emberfall = game;
+function denseEmberField(rng, count, yMin, yMax, slagCount) {
+  const field = [];
+  for (let i = 0; i < count; i++) {
+    const e = makeEmber(rng, 8);
+    e.x = rng.range(90, VIEW_W - 90);
+    e.y = rng.range(yMin, yMax);
+    field.push(e);
+  }
+  for (let i = 0; i < slagCount; i++) {
+    const s = makeSlag(rng, 8);
+    s.x = rng.range(120, VIEW_W - 120);
+    s.y = rng.range(yMin + 60, yMax);
+    field.push(s);
+  }
+  return field;
+}
 
-// Deterministic staged states for the maker's screenshots. Each one
-// builds the same scene every time from the fixed seed.
-function stageCover() {
-  const rng = makeRng(20261201);
-  game.startRun();
-  game.difficulty = DIFFICULTIES[1];
-  // The cover is the run's climax: the LAST boss phase on the final
-  // wave, 10/10, with a six-digit score and a full set of lives.
-  game.wave = 10;
-  game.realm = realmForWave(10);
-  game.score = 486250;
-  game.lives = 3;
-  game.chain = 7;
-  game.chainKind = 'star';
-  game.heat = 82;
-  game.slag = 1;
-  game.alloys = 6;
-  game.stats = { wavesCleared: 9, embersCaught: 342, bestChain: 11, alloys: 6, perfectVents: 4, bossDamage: 8, timeSec: 512 };
-  game.relics = [RELICS[0], RELICS[1], RELICS[2], RELICS[5]];
-  game.boss = makeBoss(rng, 10);
-  game.boss.phase = 3;
-  game.boss.hp = 1;
-  game.boss.x = 640;
-  game.boss.y = 260;
-  // A readable rain, not a soup: twelve large embers placed by hand
-  // in the open mid/lower field. None enters the HUD bands (top
-  // 200px, the relic column, the slag corner), so every label on
-  // the sheet stays whole and the verb "catch the ember" reads.
-  const placed = [
-    [150, 330, 'copper'], [255, 455, 'brass'], [360, 350, 'glass'],
-    [905, 360, 'star'], [1085, 470, 'copper'], [1180, 330, 'brass'],
-    [820, 520, 'glass'], [180, 545, 'star'], [700, 548, 'brass'],
-    [985, 548, 'sun'], [330, 562, 'copper'], [1120, 578, 'glass'],
-  ];
-  for (const [ex, ey, kind] of placed) {
-    const e = makeEmber(rng, 10, game.realm, { kind, x: ex, y: ey, z: 1 });
-    game.embers.push(e);
-  }
-  // One CORE ember, falling straight toward the crucible: the
-  // boss-fight verb in a single glance.
-  const core = makeCoreEmber(rng, 520, 508);
-  game.embers.push(core);
-  // The crucible, staged 1.5x wide (the Wide Magnet it carries made
-  // real), parked under the falling core so the catch reads.
-  game.crucibleW = 225;
-  game.crucibleX = 520;
-  for (let i = 0; i < 10; i++) {
-    game.sparks.push(...makeSpark(rng, range(rng, 240, 1040), range(rng, 430, 610), '#ff7a1a', 1));
-  }
-  // Staged sparks must still be alive when the shutter falls (~1.1 s in).
-  for (const p of game.sparks) { p.life = 99; p.maxLife = 99; }
-  // Two floaters only, both in open field with dark outlines —
-  // the old PERFECT VENT floater collided with the crucible label.
-  game.popups.push(
-    { x: 330, y: 415, text: '+1,250  x7', color: '#ffd23f', life: 99, maxLife: 99 },
-    { x: 985, y: 445, text: 'ALLOY!', color: '#b78cff', life: 99, maxLife: 99 },
-  );
-  // No wave banner on the cover: the HUD already says WAVE 8 and
-  // STARMETAL, and a giant banner would hide the golem's weak core
-  // and the score popups behind it.
+function stageBossClimax(wave, bossHp, score, chain, chainColor, heat, alloys, relics, seedN) {
+  const rng = makeRng(seedN);
+  game.startRun(1, seedN);
+  game.wave = wave;
+  game.realm = realmForWave(wave);
+  game.score = score;
+  game.chain = chain;
+  game.chainColor = chainColor;
+  game.heat = heat;
+  game.alloys = alloys;
+  game.ownedRelics = relics.slice();
+  game.relicLevels = {};
+  for (const id of relics) game.relicLevels[id] = 1;
+  game.rebuildCrucible();
+  game.crucible.x = VIEW_W / 2 - 40;
+  const def = bossForWave(wave);
+  def.hp = Math.round(def.hp * 1.0) + (def.tier - 1) * 4;
+  const boss = new Boss(def, rng);
+  boss.hp = bossHp;
+  boss.phase = 3;
+  boss.weak.open = 4.2;
+  boss.weakTimer = 3.1;
+  boss.throwTimer = 0.9;
+  game.boss = boss;
+  game.embers = denseEmberField(rng, 42, 120, 560, 3);
+  game.waveTime = 999;
   game.banner = null;
-  game.bannerT = 0;
-  game.state = 'playing';
-  // Freeze: the cover is a photograph of a climax, not a live run —
-  // no ember may fall, no chain may break, no crack may fire.
+  game.stats.caught = 214;
+  game.stats.forged = Object.values(alloys).reduce((a, b) => a + b, 0);
+  game.stats.bestChain = chain;
+  game.floats.push(makeFloatText(640, 420, 'FORGED BRASS ALLOY  +200', '#ffd23e', true));
+  game.floats.push(makeFloatText(430, 500, '+240', '#ffc233', false));
+  // Staged floats never fade: the cover is a frozen frame, not a live moment.
+  for (const f of game.floats) f.life = 99;
+  game.particles.burst(640, 300, '#ffc233', 18);
+  game.particles.burst(430, 430, '#ff6a00', 12);
+  game.screen = 'play';
   game.frozen = true;
 }
 
-function stageChoice() {
-  game.startRun();
-  game.wave = 4;
-  game.score = 48250;
-  game.lives = 3;
-  game.banner = null;
-  game.bannerT = 0;
-  game.draftOptions = [RELICS[0], RELICS[3], RELICS[7]];
-  game.draftHover = 1;
-  game.state = 'draft';
+function stageCover() {
+  stageBossClimax(
+    8, 6, 284130, 6, 'brass', 82,
+    { 'BRASS ALLOY': 4, 'COPPER BOND': 2, 'GLASS STEEL': 1, 'STAR MASTERWORK': 1 },
+    ['wide-magnet', 'coolant-coil', 'double-alloy'],
+    seed,
+  );
 }
 
-function stageEnd() {
-  game.startRun();
-  game.score = 152480;
-  game.lives = 0;
-  game.wave = 9;
-  game.stats = { wavesCleared: 8, embersCaught: 296, bestChain: 11, alloys: 6, perfectVents: 4, bossDamage: 9, timeSec: 486 };
-  game.relics = [RELICS[0], RELICS[1], RELICS[2], RELICS[5], RELICS[8]];
-  game.endReason = 'The crucible overheated and cracked!';
-  game.banner = null;
-  game.bannerT = 0;
-  game.state = 'gameover';
+function stageCoverB() {
+  stageBossClimax(
+    11, 5, 412870, 8, 'glass', 64,
+    { 'GLASS STEEL': 3, 'BRASS ALLOY': 3, 'COPPER BOND': 2 },
+    ['wide-magnet', 'hot-hands', 'phase-lens'],
+    seed + 101,
+  );
 }
 
 function stageTitle() {
-  game.state = 'title';
-  game.best = 152480;
-  game.totalIngots = 312;
-  game.workshopLevel = 6;
+  game.screen = 'title';
+  game.frozen = true;
+  game.selectedDiff = 1;
+  const rng = makeRng(seed);
+  game.embers = denseEmberField(rng, 22, 60, 660, 0);
+  for (let i = 0; i < 40; i++) game.particles.ambient(0.5);
+}
+
+function stageChoice() {
+  const rng = makeRng(seed);
+  game.startRun(1, seed);
+  game.wave = 5;
+  game.realm = realmForWave(5);
+  game.score = 96420;
+  game.lives = 2;
+  game.chain = 4;
+  game.chainColor = 'brass';
+  game.heat = 47;
+  game.alloys = { 'COPPER BOND': 1, 'BRASS ALLOY': 2 };
+  game.ownedRelics = ['wide-magnet', 'coolant-coil'];
+  game.relicLevels = { 'wide-magnet': 1, 'coolant-coil': 1 };
+  game.rebuildCrucible();
+  game.draft.open(rng, game.ownedRelics, 5);
+  game.embers = denseEmberField(rng, 30, 100, 560, 2);
+  game.banner = null;
+  game.screen = 'draft';
+  game.frozen = true;
+}
+
+function stageEnd() {
+  game.startRun(1, seed);
+  game.wave = 11;
+  game.realm = realmForWave(11);
+  game.score = 184739;
+  game.lives = 0;
+  game.chain = 0;
+  game.chainColor = null;
+  game.heat = 100;
+  game.alloys = { 'BRASS ALLOY': 5, 'COPPER BOND': 3, 'GLASS STEEL': 2, 'STAR MASTERWORK': 1 };
+  game.ownedRelics = ['wide-magnet', 'coolant-coil', 'double-alloy', 'phase-lens'];
+  game.stats = { caught: 412, missed: 58, forged: 11, vents: 19, perfectVents: 6, cracks: 2, slagHits: 1, bossKills: 3, bestChain: 10 };
+  game.timePlayed = 512;
+  game.overReason = 'THE CRUCIBLE CRACKED — WAVE 11';
+  game.grade = gradeFor(game.score);
+  game.ingotsBanked = 18;
+  game.banner = null;
+  game.embers = denseEmberField(makeRng(seed), 30, 100, 560, 2);
+  game.screen = 'over';
+  game.frozen = true;
 }
 
 if (shot === 'cover') stageCover();
+else if (shot === 'coverB') stageCoverB();
+else if (shot === 'title') stageTitle();
 else if (shot === 'choice') stageChoice();
 else if (shot === 'end') stageEnd();
-else if (shot === 'title') stageTitle();
 
-// Fixed-step loop: 60 updates a second, dt clamped so a slow frame
-// can never fling an ember across the screen.
+// --- debug handle --------------------------------------------------------------
+// A foreign harness (playtest / screenshot driver) reads the live state here.
+// It is a window into the running game, not a cheat: nothing here changes the game.
+window.__EMBERFALL__ = {
+  game,
+  snapshot() {
+    return {
+      screen: game.screen,
+      score: game.score,
+      lives: game.lives,
+      wave: game.wave,
+      chain: game.chain,
+      heat: Math.round(game.heat),
+      embers: game.embers.length,
+      alloys: Object.keys(game.alloys).length,
+      relics: game.ownedRelics.length,
+      boss: game.boss ? { name: game.boss.def.name, hp: game.boss.hp, phase: game.boss.phase } : null,
+      stats: game.stats,
+      paused: game.paused,
+    };
+  },
+};
+
+// --- frame loop ------------------------------------------------------------------
 let last = performance.now();
-let acc = 0;
 function frame(now) {
-  let dt = (now - last) / 1000;
+  const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (dt > 0.1) dt = 0.1;
-  acc += dt;
-  const step = 1 / 60;
-  let guard = 0;
-  if (game.frozen) {
-    // Staged screenshot state: hold every ember, spark and popup
-    // exactly where the staging put it; only the clock breathes.
-    game.time += dt;
-    acc = 0;
-  } else {
-    while (acc >= step && guard < 5) {
-      game.update(step);
-      // Edge-triggered presses belong to exactly one update step: a
-      // key that flips game-over back to title must not be re-read by
-      // the title screen in the same frame and start a run at once.
-      game.input.endFrame();
-      acc -= step;
-      guard++;
+  game.update(dt, input);
+  // Mouse click on a draft card picks it (same as keys 1/2/3).
+  if (game.screen === 'draft' && input.mouseClicked) {
+    const cw = 300;
+    const gap = 36;
+    const total = cw * 3 + gap * 2;
+    const x0 = (VIEW_W - total) / 2;
+    const mx = input.mouseX;
+    const my = input.mouseY;
+    if (my >= 196 && my <= 526) {
+      for (let i = 0; i < 3; i++) {
+        if (mx >= x0 + i * (cw + gap) && mx <= x0 + i * (cw + gap) + cw) {
+          const relic = game.draft.pick(i, game);
+          if (relic) {
+            audio.draftPick();
+            game.frozen = false;
+            game.startWave(game.wave + 1);
+          }
+          break;
+        }
+      }
     }
   }
-  game.draw();
-  game.input.endFrame();
+  if (game.screen === 'title') game.particles.ambient(dt);
+  draw(dt);
+  input.endFrame();
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
-// Pause when the tab hides, so a run never dies off-screen.
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && game.state === 'playing') {
-    game.pausedFrom = 'playing';
-    game.state = 'paused';
+function draw(dt) {
+  ctx.clearRect(0, 0, VIEW_W, VIEW_H);
+  if (game.screen === 'title') {
+    drawTitle(ctx, game);
+  } else if (game.screen === 'draft') {
+    drawWorld(ctx, game);
+    drawHud(ctx, game);
+    drawDraft(ctx, game);
+  } else if (game.screen === 'over') {
+    drawWorld(ctx, game);
+    drawOver(ctx, game);
+  } else {
+    drawWorld(ctx, game);
+    drawHud(ctx, game);
   }
-});
-window.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() === 'p' && game.state === 'paused') {
-    game.state = game.pausedFrom || 'playing';
-  }
-});
+}
+
+requestAnimationFrame(frame);

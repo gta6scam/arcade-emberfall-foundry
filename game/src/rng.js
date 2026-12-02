@@ -1,9 +1,10 @@
-// Seeded random number generator for Emberfall Foundry.
-// Every run of the game draws from one fixed seed, so the same inputs
-// always replay the same ember patterns. No Date.now / Math.random
-// is used anywhere in run logic.
+// rng.js — EMBERFALL FOUNDRY: seeded random numbers (deterministic staging + fair live play).
+// One tiny module, one job: every random choice in the game flows through here so a
+// staged screenshot (?shot=…&seed=N) renders the exact same scene every time.
+// Live play seeds from the clock once at boot; staged scenes seed from the URL.
 
-export function makeRng(seed) {
+// mulberry32 — small, fast, good-enough PRNG with a 32-bit state.
+export function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
     a |= 0;
@@ -14,31 +15,42 @@ export function makeRng(seed) {
   };
 }
 
-export function range(rng, lo, hi) {
-  return lo + rng() * (hi - lo);
-}
-
-export function pick(rng, list) {
-  return list[Math.floor(rng() * list.length)];
-}
-
-export function pickIndex(rng, n) {
-  return Math.floor(rng() * n);
-}
-
-// Fisher-Yates shuffle driven by the seeded rng; returns a new array.
-export function shuffle(rng, list) {
-  const out = list.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const tmp = out[i];
-    out[i] = out[j];
-    out[j] = tmp;
+// FNV-1a string hash -> uint32, so a word like "emberfall" becomes a stable seed.
+export function hashSeed(text) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
-  return out;
+  return h >>> 0;
 }
 
-// Integer in [lo, hi] inclusive.
-export function intRange(rng, lo, hi) {
-  return lo + Math.floor(rng() * (hi - lo + 1));
+// A small RNG object: range / int / pick / chance / shuffle, all from one stream.
+export function makeRng(seed) {
+  const next = mulberry32(seed >>> 0);
+  return {
+    next,
+    range(min, max) {
+      return min + next() * (max - min);
+    },
+    int(min, max) {
+      return min + Math.floor(next() * (max - min + 1));
+    },
+    pick(list) {
+      return list[Math.floor(next() * list.length)];
+    },
+    chance(p) {
+      return next() < p;
+    },
+    shuffle(list) {
+      const out = list.slice();
+      for (let i = out.length - 1; i > 0; i--) {
+        const j = Math.floor(next() * (i + 1));
+        const tmp = out[i];
+        out[i] = out[j];
+        out[j] = tmp;
+      }
+      return out;
+    },
+  };
 }

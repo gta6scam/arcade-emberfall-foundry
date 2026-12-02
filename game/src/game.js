@@ -1,516 +1,451 @@
-// Game state machine for Emberfall Foundry: title → playing →
-// draft → boss waves → game over. Scoring, heat/vent, chain/alloy,
-// slag/crack, relics, boss fights and the workshop meta all live
-// here. Rendering lives in render.js / hud.js / screens.js.
+// game.js — EMBERFALL FOUNDRY: the state machine and the rules.
+// One job: own every rule — waves, chains, alloys, heat, vent, cracks, bosses,
+// drafts, lives, score, grades. Rendering lives in render.js/hud.js/screens.js;
+// this file never draws a pixel. Input is read here, sounds are triggered here.
 
-import { makeRng, range, shuffle, intRange } from './rng.js';
-import {
-  EMBER_KINDS, REALMS, RELICS, DIFFICULTIES, BOSS, FIXED_SEED,
-  realmForWave, relicById, gradeForScore, emberKindById,
-} from './data.js';
-import {
-  CANVAS_W, CANVAS_H, CRUCIBLE_Y, makeEmber, makeCoreEmber,
-  makeSpark, updateSpark, makePopup, updatePopup,
-  makeBoss, updateBoss, bossThrowPattern, updateEmber,
-} from './entities.js';
-import { AudioSys } from './audio.js';
-import { Input } from './input.js';
-import { drawBackground, drawEmber, drawCrucible, drawBoss, drawSpark, drawPopup } from './render.js';
-import { drawTopBar, drawHeatGauge, drawChainMeter, drawSlagPips, drawRelicRow, drawControlBar, drawWaveBanner } from './hud.js';
-import { drawTitle, drawDraft, drawGameOver, drawPause } from './screens.js';
-import { presentationById } from './present.js';
+import { makeRng, hashSeed } from './rng.js';
+import { realmForWave, catchScore, alloyName, ALLOY_TIERS } from './data-realms.js';
+import { bossForWave, phaseFor } from './data-bosses.js';
+import { makeEmber, makeSlag, makeCrucible, makeFloatText, stepFall, stepFloatText, caughtBy } from './entities.js';
+import { Particles } from './particles.js';
+import { Boss } from './boss.js';
+import { Draft } from './draft.js';
+import { loadWorkshop, bankIngots } from './storage.js';
+import { VIEW_W } from './input.js';
 
-const WAVE_TARGET = 10; // clearing wave 10 wins the run (non-endless)
-const CRUCIBLE_BASE_W = 150;
-const CRUCIBLE_SPEED = 560;
+export const DIFFICULTIES = [
+  { id: 'apprentice', name: 'APPRENTICE', spawn: 0.8, heat: 0.8, bossHp: 0.8, desc: 'Slow falls, cool iron. Learn the forge.' },
+  { id: 'journeyman', name: 'JOURNEYMAN', spawn: 1.0, heat: 1.0, bossHp: 1.0, desc: 'The true foundry pace. For hunters.' },
+  { id: 'master', name: 'MASTER', spawn: 1.28, heat: 1.25, bossHp: 1.25, desc: 'Fast falls, hot iron, fat bosses. For legends.' },
+];
 
-function loadBest() {
-  try {
-    const raw = window.localStorage.getItem('emberfall-foundry-meta');
-    if (!raw) return { best: 0, ingots: 0, runs: 0 };
-    const m = JSON.parse(raw);
-    return { best: m.best || 0, ingots: m.ingots || 0, runs: m.runs || 0 };
-  } catch (e) {
-    return { best: 0, ingots: 0, runs: 0 };
-  }
-}
-
-function saveBest(meta) {
-  try {
-    window.localStorage.setItem('emberfall-foundry-meta', JSON.stringify(meta));
-  } catch (e) {
-    // storage unavailable — the run still counts
-  }
+export function gradeFor(score) {
+  if (score >= 250000) return 'S';
+  if (score >= 150000) return 'A';
+  if (score >= 80000) return 'B';
+  if (score >= 30000) return 'C';
+  return 'D';
 }
 
 export class Game {
-  constructor(canvas, params) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.params = params || {};
-    this.present = presentationById(this.params.present || '2da');
-    this.input = new Input(canvas);
-    this.audio = new AudioSys();
-    this.rng = makeRng(FIXED_SEED);
-    this.time = 0;
-    this.state = 'title'; // title | playing | draft | gameover | paused
-    this.meta = loadBest();
-    this.best = this.meta.best;
-    this.totalIngots = this.meta.ingots;
-    this.workshopLevel = Math.min(20, Math.floor(this.meta.ingots / 50));
-    this.resetRun();
+  constructor(audio) {
+    this.audio = audio;
+    this.particles = new Particles();
+    this.draft = new Draft();
+    this.workshop = loadWorkshop();
+    this.screen = 'title';
+    this.difficulty = DIFFICULTIES[1];
+    this.selectedDiff = 1;
+    this.resetRunState();
   }
 
-  resetRun() {
-    // The player's chosen tier and endless flag survive a restart;
-    // everything else returns to a fresh forge.
-    const keepDifficulty = this.difficulty || DIFFICULTIES[1];
-    const keepEndless = !!this.endless;
+  resetRunState() {
     this.score = 0;
     this.lives = 3;
-    this.wave = 1;
+    this.wave = 0;
     this.chain = 0;
-    this.chainKind = null;
+    this.chainColor = null;
     this.heat = 0;
-    this.slag = 0;
-    this._missCount = 0;
-    this.alloys = 0;
-    this.relics = [];
+    this.alloys = {};
+    this.ownedRelics = [];
+    this.relicLevels = {};
     this.embers = [];
-    this.sparks = [];
-    this.popups = [];
+    this.floats = [];
     this.boss = null;
-    this.difficulty = keepDifficulty;
-    this.endless = keepEndless;
-    this.realm = realmForWave(1);
-    this.crucibleX = CANVAS_W / 2;
-    this.crucibleW = CRUCIBLE_BASE_W;
+    this.crucible = null;
+    this.stats = { caught: 0, missed: 0, forged: 0, vents: 0, perfectVents: 0, cracks: 0, slagHits: 0, bossKills: 0, bestChain: 0 };
+    this.timePlayed = 0;
+    this.waveTime = 0;
+    this.waveDuration = 30;
     this.spawnTimer = 0;
-    this.waveTimer = 0;
-    this.waveGoal = 0;
-    this.waveCaught = 0;
     this.banner = null;
-    this.bannerT = 0;
-    this.draftOptions = [];
-    this.draftHover = -1;
-    this.endReason = '';
-    this.shieldUsedThisWave = false;
-    this.stats = { wavesCleared: 0, embersCaught: 0, bestChain: 0, alloys: 0, perfectVents: 0, bossDamage: 0, timeSec: 0 };
-    this.pausedFrom = null;
-    this.frozen = false; // staging hook: a frozen game draws but never updates
+    this.shake = 0;
+    this.paused = false;
+    this.frozen = false; // staged screenshot scenes: render, but do not simulate
+    this.overReason = '';
+    this.grade = 'D';
+    this.crackShieldReady = true;
+    this.slagPlateReady = true;
+    this.ingotsBanked = 0;
+    this.rng = makeRng(hashSeed('emberfall'));
   }
 
-  get chainKindName() {
-    return this.chainKind ? emberKindById(this.chainKind).name : '';
-  }
-
-  get perfectVentAt() {
-    return this.hasRelic('vent-master') ? 80 : 90;
-  }
-
-  hasRelic(id) {
-    return this.relics.some((r) => r.id === id);
-  }
-
-  scoreMultiplier() {
-    let m = 1;
-    if (this.hasRelic('golden-tongs')) m *= 1.25;
-    m *= 1 + this.workshopLevel * 0.01;
-    return m;
-  }
-
-  heatPerCatch() {
-    let h = this.difficulty.heat;
-    if (this.hasRelic('coolant')) h *= 0.6;
-    return h;
-  }
-
-  startRun() {
-    this.resetRun();
-    this.state = 'playing';
-    this.audio.ensure();
-    this.audio.startDrone();
+  // --- run lifecycle ---------------------------------------------------------
+  startRun(difficultyIdx, seed) {
+    this.resetRunState();
+    this.difficulty = DIFFICULTIES[difficultyIdx] || DIFFICULTIES[1];
+    if (seed !== undefined) this.rng = makeRng(seed);
+    this.screen = 'play';
     this.startWave(1);
   }
 
   startWave(n) {
     this.wave = n;
     this.realm = realmForWave(n);
-    this.waveTimer = 0;
-    this.waveCaught = 0;
-    this.waveGoal = 14 + n * 3;
-    this.spawnTimer = 0.4;
-    this.shieldUsedThisWave = false;
     this.embers = [];
-    const isBoss = n % 3 === 0;
-    if (isBoss) {
-      this.boss = makeBoss(this.rng, n);
-      this.showBanner(`${BOSS.name} — PHASE ${this.boss.phase}/3`, 'Catch the white CORE embers to hurt it!');
+    this.waveDuration = n >= 16 ? 40 : 26 + n * 1.2;
+    this.waveTime = this.waveDuration;
+    this.spawnTimer = 0.4;
+    this.crackShieldReady = this.ownedRelics.includes('crack-shield');
+    this.slagPlateReady = this.ownedRelics.includes('slag-plating');
+    if (!this.crucible) this.rebuildCrucible();
+    const bossDef = bossForWave(n);
+    if (bossDef) {
+      bossDef.hp = Math.round(bossDef.hp * this.difficulty.bossHp) + (bossDef.tier - 1) * 4;
+      this.boss = new Boss(bossDef, this.rng);
+      this.banner = { text: `WAVE ${n} — ${bossDef.name}`, sub: bossDef.taunt, t: 2.6 };
     } else {
       this.boss = null;
-      this.showBanner(`WAVE ${n} — ${this.realm.name} REALM`, `Catch ${this.waveGoal} embers to clear the wave`);
+      this.banner = { text: `WAVE ${n} — ${this.realm.name}`, sub: this.realm.tag, t: 2.2 };
     }
+    if (this.ownedRelics.includes('sun-ingot')) {
+      this.chain = 3;
+      this.chainColor = 'copper';
+    }
+    // Every path into a wave lands in play: startRun, a draft pick, a click.
+    this.screen = 'play';
   }
 
-  showBanner(text, sub) {
-    this.banner = { text, sub };
-    this.bannerT = 2.2;
+  rebuildCrucible() {
+    const oldX = this.crucible ? this.crucible.x : VIEW_W / 2;
+    this.crucible = makeCrucible(this.workshop.levels, this.ownedRelics);
+    this.crucible.x = oldX;
   }
 
-  // ---- scoring events ----
-
-  addScore(base, x, y, label) {
-    const pts = Math.round(base * this.scoreMultiplier());
-    this.score += pts;
-    if (label) this.popups.push(makePopup(x, y, `+${pts} ${label}`, '#ffd23f'));
-    return pts;
+  hasRelic(id) {
+    return this.ownedRelics.includes(id);
   }
 
-  catchEmber(e) {
-    e.dead = true;
-    this.stats.embersCaught++;
-    this.waveCaught++;
-    const kind = emberKindById(e.kind);
-
-    if (e.type === 'core') {
-      this.damageBoss();
-      this.sparks.push(...makeSpark(this.rng, e.x, e.y, '#ffffff', 14));
-      this.addScore(500, e.x, e.y, 'CORE!');
-      this.audio.bossClank();
+  // --- per-frame ---------------------------------------------------------------
+  update(dt, input) {
+    // A frozen staged scene renders exactly as staged: no falling, no
+    // catching, no heat decay — the cover keeps its chain, lives and heat.
+    // The screens still answer input, so a staged game-over restarts with R
+    // and a staged draft still takes a pick (which unfreezes the game).
+    if (this.frozen) {
+      if (this.screen === 'draft') this.updateDraft(dt, input);
+      else if (this.screen === 'title') this.updateTitle(dt, input);
+      else if (this.screen === 'over') this.updateOver(dt, input);
+      this.particles.update(dt);
+      for (const f of this.floats) stepFloatText(f, dt);
+      this.floats = this.floats.filter((f) => !f.dead);
       return;
     }
-
-    // Chain: same colour in a row grows it, a new colour restarts it.
-    if (this.chainKind === e.kind) this.chain++;
-    else { this.chain = 1; this.chainKind = e.kind; }
-    if (this.chain > this.stats.bestChain) this.stats.bestChain = this.chain;
-
-    const mult = 1 + Math.floor(this.chain / 3) * 0.5;
-    const pts = this.addScore(e.points * mult, e.x, e.y, this.chain >= 3 ? `x${this.chain}` : '');
-    this.audio.catchBlip(this.chain);
-    this.sparks.push(...makeSpark(this.rng, e.x, e.y, kind.color, 6));
-
-    // Heat rises with every catch; venting is the release valve.
-    this.heat = Math.min(100, this.heat + this.heatPerCatch());
-    if (this.heat >= 100) this.crack('The crucible overheated and cracked!');
-
-    // Five in a row forges an alloy — only while a live chain runs.
-    // (A crack resets the chain to 0, and 0 must never forge.)
-    if (this.state === 'playing' && this.chain > 0 && this.chain % 5 === 0) this.forgeAlloy(e);
+    if (this.banner) {
+      this.banner.t -= dt;
+      if (this.banner.t <= 0) this.banner = null;
+    }
+    this.shake = Math.max(0, this.shake - dt * 2.4);
+    if (this.screen === 'play') this.updatePlay(dt, input);
+    else if (this.screen === 'draft') this.updateDraft(dt, input);
+    else if (this.screen === 'title') this.updateTitle(dt, input);
+    else if (this.screen === 'over') this.updateOver(dt, input);
+    this.particles.update(dt);
+    for (const f of this.floats) stepFloatText(f, dt);
+    this.floats = this.floats.filter((f) => !f.dead);
   }
 
-  forgeAlloy(e) {
-    this.alloys++;
-    this.stats.alloys++;
-    let bonus = 1000 * (1 + Math.floor(this.alloys / 3));
-    if (this.hasRelic('double-alloy')) bonus *= 2;
-    this.addScore(bonus, e.x, e.y - 30, 'ALLOY!');
-    this.audio.alloyChime();
-    this.sparks.push(...makeSpark(this.rng, e.x, e.y, '#b78cff', 18));
+  updateTitle(dt, input) {
+    if (input.wasPressed('1')) this.selectedDiff = 0;
+    if (input.wasPressed('2')) this.selectedDiff = 1;
+    if (input.wasPressed('3')) this.selectedDiff = 2;
+    if (input.wasPressed('1', '2', '3')) {
+      this.audio.ensure();
+      this.audio.uiClick();
+    }
+    if (input.wasPressed('enter', ' ')) {
+      this.audio.ensure();
+      this.startRun(this.selectedDiff);
+    }
   }
 
-  missEmber(e) {
-    e.dead = true;
-    this.chain = 0;
-    this.chainKind = null;
-    const slagStep = this.hasRelic('slag-filter') ? 2 : 1;
-    this._missCount = (this._missCount || 0) + 1;
-    if (this._missCount % slagStep === 0) {
-      this.slag++;
-      this.sparks.push(...makeSpark(this.rng, e.x, 660, '#5c5648', 8));
-      if (this.slag >= 3) {
-        this.slag = 0;
-        this.crack('Slag piled up and the crucible cracked!');
+  updateDraft(dt, input) {
+    const idx = ['1', '2', '3'].findIndex((k) => input.wasPressed(k));
+    if (idx >= 0) {
+      const relic = this.draft.pick(idx, this);
+      if (relic) {
+        this.audio.draftPick();
+        this.frozen = false;
+        this.startWave(this.wave + 1);
       }
     }
   }
 
-  vent() {
-    if (this.state !== 'playing' || this.heat < 5) return;
-    const perfect = this.heat >= this.perfectVentAt;
-    if (perfect) {
-      this.stats.perfectVents++;
-      this.addScore(500, this.crucibleX, CRUCIBLE_Y - 60, 'PERFECT VENT!');
-      this.showBanner('PERFECT VENT!', '+500 — the forge breathes easy');
+  updateOver(dt, input) {
+    if (input.wasPressed('r', 'enter')) {
+      this.audio.uiClick();
+      this.screen = 'title';
+      this.workshop = loadWorkshop();
+    }
+  }
+
+  // --- play --------------------------------------------------------------------
+  updatePlay(dt, input) {
+    if (input.wasPressed('p')) this.paused = !this.paused;
+    if (input.wasPressed('m')) this.audio.toggleMute();
+    if (this.paused) return;
+    this.timePlayed += dt;
+
+    // Move the crucible: keys drive it, the mouse guides it.
+    const c = this.crucible;
+    let vx = 0;
+    if (input.left()) vx -= c.speed;
+    if (input.right()) vx += c.speed;
+    if (vx !== 0) {
+      c.x += vx * dt;
+      c.tilt = vx > 0 ? 0.1 : -0.1;
+    } else if (input.mouseActive) {
+      const dx = input.mouseX - c.x;
+      c.x += dx * Math.min(1, dt * 16);
+      c.tilt = Math.max(-0.12, Math.min(0.12, dx * 0.0012));
     } else {
-      this.showBanner('VENTED', 'Heat dumped — chain halved');
-      if (!this.hasRelic('chain-keeper')) {
-        this.chain = Math.floor(this.chain / 2);
-        if (this.chain === 0) this.chainKind = null;
-      }
+      c.tilt *= 0.9;
     }
-    this.heat = 20;
-    this.audio.ventHiss();
-    this.sparks.push(...makeSpark(this.rng, this.crucibleX, CRUCIBLE_Y - 20, '#ff7a1a', 16));
-  }
+    c.x = Math.max(c.w / 2 + 8, Math.min(VIEW_W - c.w / 2 - 8, c.x));
 
-  crack(reason) {
-    if (this.hasRelic('crack-shield') && !this.shieldUsedThisWave) {
-      this.shieldUsedThisWave = true;
-      this.heat = 40;
-      this.showBanner('CRACK SHIELD HELD!', 'The shield took the crack — once per wave');
-      this.audio.crackThud();
-      return;
+    // Vent on Space.
+    if (input.wasPressed(' ')) this.vent();
+
+    // Heat always cools a little; faster with HOT HANDS.
+    const coolRate = this.hasRelic('hot-hands') ? 9 : 4.5;
+    this.heat = Math.max(0, this.heat - coolRate * dt);
+
+    // Spawn.
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer = this.spawnInterval();
+      this.spawnOne();
     }
-    this.lives--;
-    this.heat = 0;
-    this.chain = 0;
-    this.chainKind = null;
-    this.audio.crackThud();
-    this.sparks.push(...makeSpark(this.rng, this.crucibleX, CRUCIBLE_Y, '#ff2a00', 22));
-    if (this.lives <= 0) this.gameOver(reason);
-    else this.showBanner(`CRACK!  ${this.lives} ${this.lives === 1 ? 'LIFE' : 'LIVES'} LEFT`, reason);
-  }
 
-  damageBoss() {
-    if (!this.boss) return;
-    const dmg = this.hasRelic('golem-bane') ? 2 : 1;
-    this.boss.hp -= dmg;
-    this.stats.bossDamage += dmg;
-    if (this.boss.hp <= 0) {
-      if (this.boss.phase >= 3) {
-        this.boss.dead = true;
-        this.addScore(5000, this.boss.x, this.boss.y, 'GOLEM DOWN!');
-        this.sparks.push(...makeSpark(this.rng, this.boss.x, this.boss.y, '#ff7a1a', 40));
+    // Boss.
+    if (this.boss) {
+      this.boss.update(dt, (spec) => this.spawnBossEmber(spec));
+      if (this.boss.dead) {
+        this.stats.bossKills += 1;
+        this.addScore(1500, this.boss.x, 300, '#ffd23e', true);
+        this.floats.push(makeFloatText(this.boss.x, 330, `${this.boss.def.name} SHATTERED  +1500`, '#ffd23e', true));
+        this.particles.bossFlash(this.boss.x, this.boss.y);
+        this.audio.bossDown();
+        this.boss = null;
         this.clearWave();
-      } else {
-        this.boss.phase++;
-        this.boss.hp = 3;
-        this.showBanner(`${BOSS.name} — PHASE ${this.boss.phase}/3`, 'It burns hotter now!');
-        this.audio.waveClear();
-      }
-    }
-  }
-
-  clearWave() {
-    this.stats.wavesCleared++;
-    const bonus = 250 * this.wave;
-    this.addScore(bonus, CANVAS_W / 2, 300, 'WAVE BONUS');
-    this.audio.waveClear();
-    this.embers = [];
-    if (!this.endless && this.wave >= WAVE_TARGET) {
-      this.gameOver('You cleared wave 10 — the forge is yours!', true);
-      return;
-    }
-    // Draft one relic, then the next wave.
-    this.openDraft();
-  }
-
-  openDraft() {
-    const pool = shuffle(this.rng, RELICS.filter((r) => !this.hasRelic(r.id)));
-    this.draftOptions = pool.slice(0, 3);
-    this.draftHover = -1;
-    // The wave banner must not ghost through the draft overlay.
-    this.banner = null;
-    this.bannerT = 0;
-    this.state = 'draft';
-  }
-
-  pickRelic(i) {
-    const r = this.draftOptions[i];
-    if (!r) return;
-    this.relics.push(r);
-    if (r.id === 'magnet') this.crucibleW = CRUCIBLE_BASE_W * 1.4;
-    if (r.id === 'phoenix') this.lives = Math.min(5, this.lives + 1);
-    this.audio.alloyChime();
-    this.state = 'playing';
-    this.startWave(this.wave + 1);
-  }
-
-  gameOver(reason, won = false) {
-    this.state = 'gameover';
-    this.endReason = won ? 'VICTORY — ' + reason : reason;
-    this.stats.timeSec = this.time;
-    // A wave banner must not ghost through the game-over overlay.
-    this.banner = null;
-    this.bannerT = 0;
-    this.audio.stopDrone();
-    this.audio.gameOverJingle();
-    const ingots = Math.floor(this.score / 1000);
-    this.totalIngots += ingots;
-    this.meta = { best: Math.max(this.best, Math.floor(this.score)), ingots: this.totalIngots, runs: (this.meta.runs || 0) + 1 };
-    this.best = this.meta.best;
-    this.workshopLevel = Math.min(20, Math.floor(this.totalIngots / 50));
-    saveBest(this.meta);
-  }
-
-  // ---- per-frame update ----
-
-  update(dt) {
-    // Frozen (staged screenshot) games never update logic; the frame
-    // loop still advances `time` so glows keep breathing.
-    if (this.frozen) return;
-    this.time += dt;
-    if (this.bannerT > 0) this.bannerT -= dt;
-    for (const p of this.sparks) updateSpark(p, dt);
-    this.sparks = this.sparks.filter((p) => p.life > 0);
-    for (const p of this.popups) updatePopup(p, dt);
-    this.popups = this.popups.filter((p) => p.life > 0);
-
-    if (this.state === 'title') this.updateTitle();
-    else if (this.state === 'playing') this.updatePlaying(dt);
-    else if (this.state === 'draft') this.updateDraft();
-    else if (this.state === 'gameover') this.updateGameOver();
-  }
-
-  updateTitle() {
-    const inp = this.input;
-    if (inp.wasPressed('1')) { this.difficulty = DIFFICULTIES[0]; this.audio.click(); }
-    if (inp.wasPressed('2')) { this.difficulty = DIFFICULTIES[1]; this.audio.click(); }
-    if (inp.wasPressed('3')) { this.difficulty = DIFFICULTIES[2]; this.audio.click(); }
-    if (inp.wasPressed('4')) {
-      this.endless = !this.endless;
-      this.audio.click();
-    }
-    if (inp.wasPressed('m')) this.audio.toggleMute();
-    if (inp.confirm) this.startRun();
-  }
-
-  updatePlaying(dt) {
-    const inp = this.input;
-    if (inp.wasPressed('p')) {
-      this.pausedFrom = 'playing';
-      this.state = 'paused';
-      return;
-    }
-    if (inp.wasPressed('m')) this.audio.toggleMute();
-    if (inp.wasPressed('r')) { this.startRun(); return; }
-    if (inp.vent) this.vent();
-
-    // Move the crucible: keys, or the mouse when it has moved.
-    if (inp.left) this.crucibleX -= CRUCIBLE_SPEED * dt;
-    if (inp.right) this.crucibleX += CRUCIBLE_SPEED * dt;
-    if (inp.usingMouse && !inp.left && !inp.right) {
-      const target = inp.mouseX;
-      const diff = target - this.crucibleX;
-      this.crucibleX += diff * Math.min(1, dt * 14);
-    }
-    this.crucibleX = Math.max(this.crucibleW / 2 + 8, Math.min(CANVAS_W - this.crucibleW / 2 - 8, this.crucibleX));
-
-    // Heat cools slowly on its own.
-    const cool = this.hasRelic('molten-heart') ? 5 : 2.5;
-    this.heat = Math.max(0, this.heat - cool * dt);
-
-    const slow = this.hasRelic('ember-net') ? 0.8 : 1;
-
-    // Boss throws on its timer.
-    if (this.boss && !this.boss.dead) {
-      updateBoss(this.boss, dt, this.rng);
-      if (this.boss.throwTimer <= 0) {
-        this.boss.throwTimer = BOSS.throwInterval[this.boss.phase - 1];
-        const pts = bossThrowPattern(this.boss, this.rng);
-        for (const pt of pts) {
-          const e = makeEmber(this.rng, this.wave, this.realm, { kind: pt.kind, x: pt.x, y: pt.y, z: 1 });
-          e.bossMade = true;
-          if (pt.core) {
-            const c = makeCoreEmber(this.rng, pt.x, pt.y);
-            this.embers.push(c);
-          } else {
-            this.embers.push(e);
-          }
-        }
       }
     }
 
-    // Spawn the wave's rain.
-    if (!this.boss || this.boss.dead) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        this.spawnTimer = (0.55 + this.rng() * 0.5) * this.difficulty.spawn * (1 - this.wave * 0.02);
-        if (this.spawnTimer < 0.22) this.spawnTimer = 0.22;
-        this.embers.push(makeEmber(this.rng, this.wave, this.realm));
-        if (this.wave >= 5 && this.rng() < 0.4) {
-          this.embers.push(makeEmber(this.rng, this.wave, this.realm));
-        }
-      }
-    }
-
-    // Move embers, catch or miss them at the crucible line.
+    // Falling things.
     for (const e of this.embers) {
-      updateEmber(e, dt, slow * this.difficulty.fall);
-      const halfW = this.crucibleW / 2;
-      const caught = e.y >= CRUCIBLE_Y - 26 && e.y <= CRUCIBLE_Y + 30
-        && Math.abs(e.x - this.crucibleX) <= halfW + e.radius;
-      if (caught) this.catchEmber(e);
-      else if (e.y > CANVAS_H + 20) this.missEmber(e);
+      const landed = stepFall(e, dt);
+      if (landed === 'floor') {
+        e.dead = true;
+        if (e.kind === 'ember') this.missEmber(e);
+        continue;
+      }
+      if (caughtBy(e, c)) {
+        e.dead = true;
+        if (e.kind === 'slag') this.hitSlag(e);
+        else this.catchEmber(e);
+      }
     }
     this.embers = this.embers.filter((e) => !e.dead);
 
-    // A non-boss wave clears once enough embers are caught.
-    if (!this.boss && this.waveCaught >= this.waveGoal) this.clearWave();
-    // A boss wave clears when the golem dies (handled in damageBoss).
-    if (this.state === 'playing' && this.boss && this.boss.dead) {
-      this.boss = null;
+    // Ambient motes + wave countdown (normal waves only).
+    this.particles.ambient(dt);
+    if (!this.boss) {
+      this.waveTime -= dt;
+      if (this.waveTime <= 0) this.clearWave();
     }
   }
 
-  updateDraft() {
-    const inp = this.input;
-    // Hover follows the mouse over the three cards.
-    this.draftHover = -1;
-    if (inp.usingMouse) {
-      for (let i = 0; i < 3; i++) {
-        const bx = 190 + i * 310;
-        if (inp.mouseX >= bx && inp.mouseX <= bx + 280 && inp.mouseY >= 180 && inp.mouseY <= 440) {
-          this.draftHover = i;
-        }
-      }
-      if (inp.mouseClicked && this.draftHover >= 0) {
-        this.pickRelic(this.draftHover);
-        return;
-      }
-    }
-    if (inp.wasPressed('1')) this.pickRelic(0);
-    if (inp.wasPressed('2')) this.pickRelic(1);
-    if (inp.wasPressed('3')) this.pickRelic(2);
+  spawnInterval() {
+    const base = Math.max(0.34, 0.92 - this.wave * 0.045);
+    const bellows = this.hasRelic('bellows') ? 0.75 : 1;
+    return (base / this.difficulty.spawn) * bellows * this.rng.range(0.8, 1.25);
   }
 
-  updateGameOver() {
-    const inp = this.input;
-    if (inp.confirm || inp.mouseClicked) {
-      this.audio.click();
-      this.state = 'title';
-      this.resetRun();
+  spawnOne() {
+    const slagChance = Math.min(0.16, 0.05 + this.wave * 0.004);
+    if (this.rng.chance(slagChance)) {
+      this.embers.push(makeSlag(this.rng, this.wave));
+    } else {
+      this.embers.push(makeEmber(this.rng, this.wave));
     }
   }
 
-  // ---- drawing ----
-
-  draw() {
-    const ctx = this.ctx;
-    const present = this.present;
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-    drawBackground(ctx, this.realm, present, this.time, this.heat);
-
-    if (this.state === 'title') {
-      this.drawPlayfield(ctx);
-      drawTitle(ctx, this, this.time);
+  spawnBossEmber(spec) {
+    if (spec.slag) {
+      const s = makeSlag(this.rng, this.wave);
+      s.x = spec.x;
+      s.y = spec.y;
+      this.embers.push(s);
       return;
     }
-
-    this.drawPlayfield(ctx);
-    drawTopBar(ctx, this);
-    drawHeatGauge(ctx, this);
-    drawChainMeter(ctx, this);
-    drawSlagPips(ctx, this);
-    drawRelicRow(ctx, this);
-    drawControlBar(ctx, this);
-
-    if (this.banner && this.bannerT > 0) {
-      drawWaveBanner(ctx, this.banner.text, this.banner.sub, Math.min(1, this.bannerT));
-    }
-
-    if (this.state === 'draft') drawDraft(ctx, this);
-    else if (this.state === 'gameover') drawGameOver(ctx, this);
-    else if (this.state === 'paused') drawPause(ctx);
+    const e = makeEmber(this.rng, this.wave, { big: spec.big });
+    e.x = spec.x;
+    e.y = spec.y;
+    e.vx = spec.vx || 0;
+    this.embers.push(e);
   }
 
-  drawPlayfield(ctx) {
-    const present = this.present;
-    if (this.boss && !this.boss.dead) drawBoss(ctx, this.boss, present, this.time);
-    for (const e of this.embers) drawEmber(ctx, e, present);
-    drawCrucible(ctx, this.crucibleX, CRUCIBLE_Y, this.crucibleW, this.heat, present, this.time);
-    for (const p of this.sparks) drawSpark(ctx, p);
-    for (const p of this.popups) drawPopup(ctx, p);
+  // --- scoring, chains, alloys ---------------------------------------------------
+  catchEmber(e) {
+    const colorId = e.color.id;
+    this.stats.caught += 1;
+    // Chain: same colour grows it, a new colour restarts it at 1.
+    if (this.chainColor === colorId) this.chain += 1;
+    else {
+      this.chain = 1;
+      this.chainColor = colorId;
+    }
+    this.stats.bestChain = Math.max(this.stats.bestChain, this.chain);
+
+    // Score: weight x chain, plus forge bonus on alloy tiers.
+    let pts = catchScore(colorId, this.chain);
+    if (this.hasRelic('golden-touch') && (colorId === 'brass' || colorId === 'star')) pts = Math.round(pts * 1.5);
+    if (this.hasRelic('bellows')) pts = Math.round(pts * 1.25);
+    if (this.hasRelic('heavy-crucible')) pts = Math.round(pts * 1.4);
+    // Forge an alloy when the chain crosses a tier.
+    if (ALLOY_TIERS.some((t) => t.min === this.chain)) {
+      const name = alloyName(colorId, this.chain);
+      this.alloys[name] = (this.alloys[name] || 0) + 1;
+      this.stats.forged += 1;
+      let bonus = 100 * ALLOY_TIERS.findIndex((t) => t.min === this.chain) + 100;
+      bonus = Math.round(bonus * (1 + 0.15 * this.workshop.levels.press));
+      if (this.hasRelic('double-alloy')) bonus *= 2;
+      pts += bonus;
+      this.floats.push(makeFloatText(e.x, e.y - 30, `FORGED ${name}  +${bonus}`, '#ffd23e', true));
+      this.particles.burst(e.x, e.y, '#ffd23e', 16);
+      this.audio.alloyChord();
+    } else {
+      this.audio.catchBlip(this.chain);
+    }
+    this.addScore(pts, e.x, e.y, e.color.core, false);
+    this.particles.burst(e.x, e.y - 8, e.color.color, this.chain >= 5 ? 10 : 5);
+
+    // Heat: every catch stokes the furnace. Faster chains run hotter.
+    let heatGain = (5 + this.chain * 0.35) * this.difficulty.heat;
+    if (this.hasRelic('coolant-coil')) heatGain *= 0.7;
+    if (this.hasRelic('heavy-crucible')) heatGain *= 0.9;
+    this.heat += heatGain;
+    if (this.heat >= 100) this.crack();
+
+    // Boss weak-point hit?
+    if (this.boss) {
+      const hit = this.boss.tryHit(colorId);
+      if (hit) {
+        const wp = this.boss.weakPos();
+        this.addScore(200, wp.x, wp.y, '#ffffff', false);
+        this.floats.push(makeFloatText(wp.x, wp.y - 40, 'WEAK POINT!  +200', '#ffffff', true));
+        this.particles.bossFlash(wp.x, wp.y);
+        this.audio.bossHit();
+      }
+    }
+  }
+
+  missEmber(e) {
+    this.stats.missed += 1;
+    if (!this.hasRelic('chain-keeper')) {
+      this.chain = 0;
+      this.chainColor = null;
+    }
+  }
+
+  hitSlag(e) {
+    this.stats.slagHits += 1;
+    this.particles.shatter(e.x, e.y);
+    this.audio.slagHit();
+    if (this.slagPlateReady) {
+      this.slagPlateReady = false;
+      this.heat = Math.min(99, this.heat + 25);
+      this.floats.push(makeFloatText(e.x, e.y - 30, 'SLAG PLATING HELD!', '#c9f2ff', true));
+      return;
+    }
+    this.loseLife('SLAG TO THE CRUCIBLE');
+  }
+
+  // --- heat, vent, crack ---------------------------------------------------------
+  vent() {
+    if (this.screen !== 'play' || this.paused) return;
+    const lastSecond = this.heat >= 80;
+    this.stats.vents += 1;
+    if (lastSecond) {
+      this.stats.perfectVents += 1;
+      const bonus = 400 + 100 * this.chain;
+      this.addScore(bonus, this.crucible.x, this.crucible.y - 60, '#ffd23e', true);
+      this.floats.push(makeFloatText(this.crucible.x, this.crucible.y - 90, `LAST-SECOND VENT!  +${bonus}`, '#ffd23e', true));
+    } else {
+      this.floats.push(makeFloatText(this.crucible.x, this.crucible.y - 60, 'VENTED', '#c9f2ff', false));
+    }
+    if (!this.hasRelic('quick-vent')) {
+      this.chain = Math.floor(this.chain / 2);
+      if (this.chain === 0) this.chainColor = null;
+    }
+    this.heat = 0;
+    this.particles.ventJet(this.crucible.x, this.crucible.y);
+    this.audio.vent(lastSecond);
+  }
+
+  crack() {
+    this.stats.cracks += 1;
+    this.heat = 40;
+    this.chain = 0;
+    this.chainColor = null;
+    this.shake = 0.7;
+    this.particles.shatter(this.crucible.x, this.crucible.y);
+    this.audio.crack();
+    if (this.crackShieldReady) {
+      this.crackShieldReady = false;
+      this.floats.push(makeFloatText(this.crucible.x, this.crucible.y - 80, 'CRACK SHIELD HELD!', '#c9f2ff', true));
+      return;
+    }
+    this.loseLife('THE CRUCIBLE CRACKED');
+  }
+
+  loseLife(reason) {
+    this.lives -= 1;
+    this.shake = 0.9;
+    if (this.lives <= 0) this.gameOver(reason);
+  }
+
+  // --- waves, draft, game over -----------------------------------------------------
+  addScore(pts, x, y, color, big) {
+    this.score += pts;
+    if (!big) this.floats.push(makeFloatText(x, y - 14, `+${pts}`, color, false));
+  }
+
+  clearWave() {
+    if (this.screen !== 'play') return;
+    const bonus = 250 + this.wave * 50;
+    this.score += bonus;
+    this.audio.waveClear();
+    this.embers = [];
+    this.draft.open(this.rng, this.ownedRelics, this.wave);
+    this.screen = 'draft';
+  }
+
+  gameOver(reason) {
+    this.screen = 'over';
+    this.overReason = reason;
+    this.grade = gradeFor(this.score);
+    this.audio.gameOver();
+    const ws = bankIngots(this.score);
+    this.ingotsBanked = Math.floor(this.score / 10000);
+    this.workshop = ws;
+  }
+
+  // Rows for the end screen: full run stats, nothing hidden.
+  overStats() {
+    const acc = this.stats.caught + this.stats.missed;
+    return [
+      ['FINAL SCORE', this.score.toLocaleString('en-US')],
+      ['GRADE', this.grade],
+      ['WAVE REACHED', `WAVE ${this.wave} — ${this.realm ? this.realm.name : ''}`],
+      ['EMBERS CAUGHT', `${this.stats.caught}  (${acc ? Math.round((100 * this.stats.caught) / acc) : 100}% caught)`],
+      ['BEST CHAIN', `×${this.stats.bestChain}`],
+      ['ALLOYS FORGED', `${this.stats.forged}`],
+      ['BOSSES SHATTERED', `${this.stats.bossKills}`],
+      ['LAST-SECOND VENTS', `${this.stats.perfectVents} / ${this.stats.vents} vents`],
+      ['CRACKS', `${this.stats.cracks}`],
+      ['TIME IN THE FORGE', `${Math.floor(this.timePlayed / 60)}:${String(Math.floor(this.timePlayed % 60)).padStart(2, '0')}`],
+      ['INGOTS BANKED', `+${this.ingotsBanked}  (workshop)`],
+    ];
   }
 }

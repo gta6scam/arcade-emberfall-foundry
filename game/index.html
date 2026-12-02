@@ -8,7 +8,7 @@
   html, body {
     margin: 0;
     padding: 0;
-    background: #070302;
+    background: #0a0603;
     height: 100%;
     overflow: hidden;
   }
@@ -19,9 +19,9 @@
   }
   canvas {
     display: block;
-    width: min(100vw, 177.78vh);
-    height: min(100vh, 56.25vw);
-    background: #0a0503;
+    width: min(100vw, calc(100vh * 16 / 9));
+    height: min(100vh, calc(100vw * 9 / 16));
+    background: #171009;
     image-rendering: auto;
   }
 </style>
