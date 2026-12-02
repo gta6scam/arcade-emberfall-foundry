@@ -15,8 +15,8 @@
 export const PRESENTATIONS = {
   '3da': {
     id: '3da', label: '3D-A DEEP PERSPECTIVE', depth: true, tilt: 0,
-    emberScale: 1.0, glow: 1.0, floorGrid: true, shadows: false,
-    haze: 0, outline: 0, bgBoost: 0,
+    emberScale: 1.15, glow: 1.0, floorGrid: true, shadows: false,
+    haze: 0, outline: 2.5, bgBoost: 0,
   },
   '3db': {
     id: '3db', label: '3D-B TILTED FORGE', depth: true, tilt: 0.06,
@@ -26,7 +26,7 @@ export const PRESENTATIONS = {
   '2da': {
     id: '2da', label: '2D-A FLAT BOLD', depth: false, tilt: 0,
     emberScale: 1.08, glow: 0.35, floorGrid: false, shadows: false,
-    haze: 0, outline: 3, bgBoost: 0,
+    haze: 0, outline: 4, bgBoost: 0,
   },
   '2db': {
     id: '2db', label: '2D-B FLAT NEON', depth: false, tilt: 0,

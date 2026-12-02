@@ -72,6 +72,8 @@ export function drawHeatGauge(ctx, g) {
   const h = 20;
   const hot = g.heat / 100;
   ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x - 6, y - 22, 252, 24);
   ctx.fillStyle = hot > 0.8 ? '#ff5a1a' : '#ffd23f';
   ctx.font = 'bold 14px monospace';
   ctx.fillText(`HEAT ${Math.floor(g.heat)}%  —  VENT [SPACE]`, x, y - 6);
@@ -86,19 +88,26 @@ export function drawHeatGauge(ctx, g) {
   grad.addColorStop(1, '#ff2a00');
   ctx.fillStyle = grad;
   ctx.fillRect(x + 2, y + 2, (w - 4) * hot, h - 4);
-  // Perfect-vent window marker.
+  // Perfect-vent window marker. Its label sits under the bar's
+  // right end, right-aligned to the marker tick: clear of the SLAG
+  // pill below it and of the draft screen's centred subtitle.
   const markX = x + (w - 4) * (g.perfectVentAt / 100);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(markX - 1, y - 4, 3, h + 8);
-  ctx.font = '11px monospace';
+  ctx.font = 'bold 11px monospace';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('PERFECT', markX - 24, y + h + 14);
+  ctx.textAlign = 'right';
+  ctx.fillText('PERFECT ZONE', x + w, y + h + 14);
+  ctx.textAlign = 'left';
 }
 
 export function drawChainMeter(ctx, g) {
   const x = CANVAS_W - 260;
   const y = 112;
   ctx.textAlign = 'left';
+  // Dark pill behind the chain label so it never drowns in embers.
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x - 6, y - 22, 252, 24);
   ctx.fillStyle = '#b78cff';
   ctx.font = 'bold 14px monospace';
   const chainLabel = g.chain > 0
@@ -133,9 +142,13 @@ export function drawSlagPips(ctx, g) {
   const x = 20;
   const y = 166;
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#8a8f9c';
+  // Dark pill behind the label: on the old cover this line was cut
+  // and buried under falling embers — now it always reads whole.
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x - 6, y - 15, 252, 22);
+  ctx.fillStyle = '#c9cdd6';
   ctx.font = 'bold 13px monospace';
-  ctx.fillText('SLAG  (3 misses = CRACK)', x, y);
+  ctx.fillText('SLAG — 3 MISSES = CRACK', x, y);
   for (let i = 0; i < 3; i++) {
     ctx.fillStyle = i < g.slag ? '#5c5648' : '#241d18';
     ctx.strokeStyle = '#8a8f9c';

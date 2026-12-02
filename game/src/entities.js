@@ -26,7 +26,7 @@ export function makeEmber(rng, wave, realm, opts = {}) {
     z,
     vy: speed,
     vx: range(rng, -14, 14),
-    radius: (kindId === 'sun' ? 15 : 12) * z + 4,
+    radius: (kindId === 'sun' ? 21 : 17) * z + 6,
     spin: range(rng, -1.6, 1.6),
     angle: range(rng, 0, Math.PI * 2),
     core: !!opts.core,
@@ -43,7 +43,7 @@ export function makeCoreEmber(rng, x, y) {
   e.type = 'core';
   e.core = true;
   e.vy = 70;
-  e.radius = 20;
+  e.radius = 28;
   return e;
 }
 

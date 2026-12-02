@@ -25,42 +25,56 @@ function stageCover() {
   const rng = makeRng(20261201);
   game.startRun();
   game.difficulty = DIFFICULTIES[1];
-  game.wave = 8;
-  game.realm = realmForWave(8);
-  game.score = 284750;
+  // The cover is the run's climax: the LAST boss phase on the final
+  // wave, 10/10, with a six-digit score and a full set of lives.
+  game.wave = 10;
+  game.realm = realmForWave(10);
+  game.score = 486250;
   game.lives = 3;
-  game.chain = 6;
-  game.chainKind = 'brass';
-  game.heat = 87;
-  game.alloys = 4;
-  game.stats = { wavesCleared: 7, embersCaught: 214, bestChain: 9, alloys: 4, perfectVents: 3, bossDamage: 7, timeSec: 342 };
+  game.chain = 7;
+  game.chainKind = 'star';
+  game.heat = 82;
+  game.slag = 1;
+  game.alloys = 6;
+  game.stats = { wavesCleared: 9, embersCaught: 342, bestChain: 11, alloys: 6, perfectVents: 4, bossDamage: 8, timeSec: 512 };
   game.relics = [RELICS[0], RELICS[1], RELICS[2], RELICS[5]];
-  game.boss = makeBoss(rng, 9);
+  game.boss = makeBoss(rng, 10);
   game.boss.phase = 3;
   game.boss.hp = 1;
   game.boss.x = 640;
-  game.boss.y = 215;
-  // A dense late-phase rain: boss patterns plus the wave's own embers.
-  const kinds = ['copper', 'brass', 'glass', 'star', 'sun'];
-  for (let i = 0; i < 42; i++) {
-    const e = makeEmber(rng, 8, game.realm, { kind: kinds[i % kinds.length], z: range(rng, 0.6, 1) });
-    e.y = range(rng, 100, 580);
-    e.x = range(rng, 40, 1240);
+  game.boss.y = 260;
+  // A readable rain, not a soup: twelve large embers placed by hand
+  // in the open mid/lower field. None enters the HUD bands (top
+  // 200px, the relic column, the slag corner), so every label on
+  // the sheet stays whole and the verb "catch the ember" reads.
+  const placed = [
+    [150, 330, 'copper'], [255, 455, 'brass'], [360, 350, 'glass'],
+    [905, 360, 'star'], [1085, 470, 'copper'], [1180, 330, 'brass'],
+    [820, 520, 'glass'], [180, 545, 'star'], [700, 548, 'brass'],
+    [985, 548, 'sun'], [330, 562, 'copper'], [1120, 578, 'glass'],
+  ];
+  for (const [ex, ey, kind] of placed) {
+    const e = makeEmber(rng, 10, game.realm, { kind, x: ex, y: ey, z: 1 });
     game.embers.push(e);
   }
-  const core = makeCoreEmber(rng, 640, 300);
+  // One CORE ember, falling straight toward the crucible: the
+  // boss-fight verb in a single glance.
+  const core = makeCoreEmber(rng, 520, 508);
   game.embers.push(core);
-  const core2 = makeCoreEmber(rng, 420, 210);
-  game.embers.push(core2);
-  for (let i = 0; i < 40; i++) {
-    game.sparks.push(...makeSpark(rng, range(rng, 200, 1080), range(rng, 200, 600), '#ff7a1a', 1));
+  // The crucible, staged 1.5x wide (the Wide Magnet it carries made
+  // real), parked under the falling core so the catch reads.
+  game.crucibleW = 225;
+  game.crucibleX = 520;
+  for (let i = 0; i < 10; i++) {
+    game.sparks.push(...makeSpark(rng, range(rng, 240, 1040), range(rng, 430, 610), '#ff7a1a', 1));
   }
   // Staged sparks must still be alive when the shutter falls (~1.1 s in).
   for (const p of game.sparks) { p.life = 99; p.maxLife = 99; }
+  // Two floaters only, both in open field with dark outlines —
+  // the old PERFECT VENT floater collided with the crucible label.
   game.popups.push(
-    { x: 420, y: 300, text: '+1,250  x6', color: '#ffd23f', life: 99, maxLife: 99 },
-    { x: 880, y: 260, text: 'ALLOY!', color: '#b78cff', life: 99, maxLife: 99 },
-    { x: 640, y: 520, text: '+500 PERFECT VENT!', color: '#39d5ff', life: 99, maxLife: 99 },
+    { x: 330, y: 415, text: '+1,250  x7', color: '#ffd23f', life: 99, maxLife: 99 },
+    { x: 985, y: 445, text: 'ALLOY!', color: '#b78cff', life: 99, maxLife: 99 },
   );
   // No wave banner on the cover: the HUD already says WAVE 8 and
   // STARMETAL, and a giant banner would hide the golem's weak core

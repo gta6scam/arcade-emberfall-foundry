@@ -39,8 +39,9 @@ export function drawBackground(ctx, realm, present, time, heat) {
   }
 
   // Distant ember rain: small bright streaks drifting down behind
-  // the playfield, so the sky never reads as flat black.
-  for (let i = 0; i < 90; i++) {
+  // the playfield, so the sky never reads as flat black. Kept sparse
+  // (36, not 90): the staged cover must read as a scene, not soup.
+  for (let i = 0; i < 36; i++) {
     const sx = (i * 97 + 53) % CANVAS_W;
     const sy = ((i * 61 + time * 55) % 560) + 60;
     const bright = 0.35 + 0.45 * ((i * 37) % 10) / 10;
@@ -117,7 +118,7 @@ export function drawBackground(ctx, realm, present, time, heat) {
 
   // Rising heat shimmer dots above the grate.
   ctx.fillStyle = 'rgba(255,170,80,0.35)';
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 8; i++) {
     const sx = ((i * 173 + time * 30) % CANVAS_W);
     const sy = FLOOR_Y - ((time * 24 + i * 47) % 90);
     ctx.beginPath();
@@ -188,7 +189,7 @@ export function drawEmber(ctx, e, present) {
 
 export function drawCrucible(ctx, x, y, width, heat, present, time) {
   const w = width;
-  const h = 44;
+  const h = 56;
   const hot = heat / 100;
 
   // Glow under the crucible grows with heat.
@@ -202,8 +203,8 @@ export function drawCrucible(ctx, x, y, width, heat, present, time) {
 
   // Crucible body: dark steel bowl with a molten fill line.
   ctx.fillStyle = '#2c2f36';
-  ctx.strokeStyle = hot > 0.8 ? '#ff5a1a' : '#8a8f9c';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = hot > 0.8 ? '#ff5a1a' : '#c9cdd6';
+  ctx.lineWidth = 4.5;
   ctx.beginPath();
   ctx.moveTo(x - w / 2, y - h / 2);
   ctx.lineTo(x + w / 2, y - h / 2);
@@ -244,13 +245,16 @@ export function drawBoss(ctx, boss, present, time) {
   const bob = Math.sin(time * 2) * 6;
   const x = boss.x;
   const y = boss.y + bob;
-  const scale = 1 + (boss.phase - 1) * 0.18;
+  // The golem is the cover's dominant subject: the body alone spans
+  // 370 units before phase scaling, so at phase 3 it covers well
+  // over a third of the 1280-wide frame, arms included far more.
+  const scale = 1 + (boss.phase - 1) * 0.08;
 
   // Depth haze in 3D-B.
   if (present.haze > 0) {
     ctx.fillStyle = `rgba(20,8,4,${present.haze * 0.4})`;
     ctx.beginPath();
-    ctx.ellipse(x, y + 150, 150, 30, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 150, 210, 34, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -259,63 +263,181 @@ export function drawBoss(ctx, boss, present, time) {
   ctx.scale(scale, scale);
   if (present.tilt) ctx.rotate(present.tilt * Math.sin(time * 0.7));
 
-  // Body: stacked slag plates, lit hot at the edges.
-  ctx.fillStyle = '#54402c';
+  // Arms first, behind the body: the left hangs heavy, the right is
+  // cocked back mid-throw — the pose that rains embers on the player.
+  // Each arm is drawn twice: a wide hot rim, then the slag core, so
+  // the limbs stay visible against the dark furnace wall.
+  ctx.lineCap = 'round';
+  const armPaths = [
+    [[-150, -52], [-214, 22], [-196, 92]],
+    [[150, -52], [222, -22], [244, -92]],
+  ];
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass === 0 ? '#ffb347' : '#4a3423';
+    ctx.lineWidth = pass === 0 ? 43 : 34;
+    for (const path of armPaths) {
+      ctx.beginPath();
+      ctx.moveTo(path[0][0], path[0][1]);
+      for (let i = 1; i < path.length; i++) ctx.lineTo(path[i][0], path[i][1]);
+      ctx.stroke();
+    }
+  }
+  // Fists: cracked slag boulders at each arm's end.
+  for (const [fx, fy] of [[-196, 98], [246, -98]]) {
+    ctx.fillStyle = '#5d4128';
+    ctx.strokeStyle = '#ffb347';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 31, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd23f';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(fx - 18, fy - 10);
+    ctx.lineTo(fx + 2, fy + 4);
+    ctx.lineTo(fx - 6, fy + 18);
+    ctx.stroke();
+  }
+
+  // Crown spikes: three rock teeth along the top of the head.
+  ctx.fillStyle = '#3d2a1a';
   ctx.strokeStyle = '#ffb347';
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 3;
+  for (const sx of [-58, 0, 58]) {
+    ctx.beginPath();
+    ctx.moveTo(sx - 17, -118);
+    ctx.lineTo(sx, -148);
+    ctx.lineTo(sx + 17, -118);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Body: a broad slag torso, shaded dark at the base and hot at
+  // the shoulders, with a thick hot rim so it reads at 768px.
+  const bodyGrad = ctx.createLinearGradient(0, -125, 0, 120);
+  bodyGrad.addColorStop(0, '#6b4c2f');
+  bodyGrad.addColorStop(0.55, '#54402c');
+  bodyGrad.addColorStop(1, '#332416');
+  ctx.fillStyle = bodyGrad;
+  ctx.strokeStyle = '#ffb347';
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.moveTo(-95, 60);
-  ctx.lineTo(-80, -70);
-  ctx.lineTo(-40, -105);
-  ctx.lineTo(40, -105);
-  ctx.lineTo(80, -70);
-  ctx.lineTo(95, 60);
-  ctx.quadraticCurveTo(0, 95, -95, 60);
+  ctx.moveTo(-185, 95);
+  ctx.lineTo(-165, -85);
+  ctx.lineTo(-95, -125);
+  ctx.lineTo(95, -125);
+  ctx.lineTo(165, -85);
+  ctx.lineTo(185, 95);
+  ctx.quadraticCurveTo(0, 122, -185, 95);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Molten cracks across the plates — wide and bright.
-  ctx.strokeStyle = '#ffd23f';
-  ctx.lineWidth = 4;
+  // Shoulder pauldrons: two plated boulders framing the head.
+  for (const sx of [-163, 163]) {
+    ctx.fillStyle = '#5d4128';
+    ctx.strokeStyle = '#ffb347';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(sx, -78, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Plate seams across the torso.
+  ctx.strokeStyle = 'rgba(20,10,4,0.55)';
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(-60, -60);
-  ctx.lineTo(-20, -10);
-  ctx.lineTo(-45, 40);
-  ctx.moveTo(55, -65);
-  ctx.lineTo(15, -5);
-  ctx.lineTo(50, 45);
-  ctx.moveTo(-75, 10);
-  ctx.lineTo(-30, 55);
-  ctx.moveTo(75, 5);
-  ctx.lineTo(30, 60);
+  ctx.moveTo(-172, 30);
+  ctx.lineTo(172, 30);
+  ctx.moveTo(-150, 78);
+  ctx.lineTo(150, 78);
   ctx.stroke();
 
-  // Eyes: two burning slits.
-  ctx.fillStyle = '#ff2a00';
-  ctx.fillRect(-42, -78, 26, 10);
-  ctx.fillRect(16, -78, 26, 10);
+  // Molten cracks: a hot orange underlay with a bright yellow core,
+  // thick enough to stay visible on the contact sheet.
+  const crackPaths = [
+    [[-120, -40], [-60, 6], [-88, 58]],
+    [[118, -44], [58, 2], [92, 62]],
+    [[-40, 84], [0, 52], [38, 88]],
+    [[-168, -6], [-110, 26]],
+    [[168, -10], [112, 30]],
+  ];
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass === 0 ? 'rgba(255,90,10,0.55)' : '#ffd23f';
+    ctx.lineWidth = pass === 0 ? 11 : 4.5;
+    ctx.beginPath();
+    for (const path of crackPaths) {
+      ctx.moveTo(path[0][0], path[0][1]);
+      for (let i = 1; i < path.length; i++) ctx.lineTo(path[i][0], path[i][1]);
+    }
+    ctx.stroke();
+  }
 
-  // Weak core: the glowing circle the player must hit.
+  // Face: a heavy brow ridge, two slanted burning eyes with white
+  // cores, and a molten jaw-grille — a face, not two red dashes.
+  ctx.fillStyle = '#2e2013';
+  ctx.strokeStyle = '#ffb347';
+  ctx.lineWidth = 3;
+  ctx.fillRect(-98, -120, 196, 34);
+  ctx.strokeRect(-98, -120, 196, 34);
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#ff3d00';
+    ctx.beginPath();
+    ctx.moveTo(s * 80, -96);
+    ctx.lineTo(s * 28, -86);
+    ctx.lineTo(s * 33, -70);
+    ctx.lineTo(s * 76, -78);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fff1c9';
+    ctx.beginPath();
+    ctx.moveTo(s * 66, -90);
+    ctx.lineTo(s * 40, -85);
+    ctx.lineTo(s * 43, -77);
+    ctx.lineTo(s * 63, -81);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Jaw: an open grille mouth with molten teeth.
+  ctx.fillStyle = '#1a0d04';
+  ctx.strokeStyle = '#ffb347';
+  ctx.lineWidth = 3;
+  ctx.fillRect(-58, -40, 116, 32);
+  ctx.strokeRect(-58, -40, 116, 32);
+  ctx.fillStyle = '#ff7a1a';
+  for (let i = 0; i < 5; i++) ctx.fillRect(-48 + i * 22, -40, 7, 13);
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillRect(-58, -17, 116, 4);
+
+  // Weak core: a big glowing heart of slag in the chest — the
+  // circle the player must feed with caught CORE embers.
   const pulse = 0.6 + 0.4 * Math.sin(boss.coreGlow * 5);
-  const cg = ctx.createRadialGradient(0, 10, 2, 0, 10, 34);
+  const cg = ctx.createRadialGradient(0, 38, 2, 0, 38, 48);
   cg.addColorStop(0, `rgba(255,255,255,${pulse})`);
   cg.addColorStop(0.5, 'rgba(255,200,60,0.9)');
   cg.addColorStop(1, 'rgba(255,90,10,0)');
   ctx.fillStyle = cg;
   ctx.beginPath();
-  ctx.arc(0, 10, 34, 0, Math.PI * 2);
+  ctx.arc(0, 38, 48, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = '#fff6e0';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 38, 30, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.fillStyle = '#fff1c9';
   ctx.beginPath();
-  ctx.arc(0, 10, 13, 0, Math.PI * 2);
+  ctx.arc(0, 38, 16, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
   // Boss nameplate + phase pips BELOW the body, on a dark pill so
   // they stay readable over the ember rain (above is hidden by the
   // top bar when the golem looms large).
-  const plateY = y + 128 * scale;
+  const plateY = y + 152 * scale;
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.fillRect(x - 195, plateY - 24, 390, 30);
   ctx.fillStyle = '#fff1c9';
@@ -344,9 +466,14 @@ export function drawSpark(ctx, p) {
 
 export function drawPopup(ctx, p) {
   ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-  ctx.fillStyle = p.color;
-  ctx.font = 'bold 20px monospace';
+  ctx.font = 'bold 22px monospace';
   ctx.textAlign = 'center';
+  // Dark outline first: a floater must stay readable over embers,
+  // relic rows and the boss instead of colliding into the noise.
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+  ctx.strokeText(p.text, p.x, p.y);
+  ctx.fillStyle = p.color;
   ctx.fillText(p.text, p.x, p.y);
   ctx.globalAlpha = 1;
 }
