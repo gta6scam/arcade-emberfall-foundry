@@ -2,7 +2,7 @@
 // One job: wire the modules together and run the game. All rules live in game.js,
 // all drawing in render.js/hud.js/screens.js — this file only starts the loop,
 // routes the frame to the right screen, and builds the four staged scenes
-// (?shot=cover|coverB|title|choice|end&seed=N) that the screenshots are taken from.
+// (?shot=cover|title|choice|end&seed=N) that the screenshots are taken from.
 
 import { Game } from './game.js';
 import { Input, VIEW_W, VIEW_H } from './input.js';
@@ -30,7 +30,6 @@ window.addEventListener('mousedown', unlock, { once: false });
 
 // --- staged scenes -------------------------------------------------------------
 // ?shot=cover   wave-8 climax: SUNFORGE TITAN phase 3/3, combo ×6, 6-digit score.
-// ?shot=coverB  wave-11 variant: SLAG GOLEM tier 2 phase 3/3, different realm.
 // ?shot=title   the title screen with GOAL / WIN / LOSE / HOW TO PLAY.
 // ?shot=choice  the relic draft after wave 5 (a real choice, three cards).
 // ?shot=end     game over: grade + full stats + RUN AGAIN.
@@ -86,7 +85,11 @@ function stageBossClimax(wave, bossHp, score, chain, chainColor, heat, alloys, r
   game.stats.caught = 214;
   game.stats.forged = Object.values(alloys).reduce((a, b) => a + b, 0);
   game.stats.bestChain = chain;
-  game.floats.push(makeFloatText(640, 420, 'FORGED BRASS ALLOY  +200', '#ffd23e', true));
+  // R4 revision: the FORGED float rises from the crucible (600, 566), never
+  // from the boss centre — the old (640, 420) float rose 42px/s straight into
+  // the nameplate pill and the two texts collided. From the crucible it ends
+  // near y~507, ~400px below the nameplate (71–101): no overlap, ever.
+  game.floats.push(makeFloatText(600, 566, 'FORGED BRASS ALLOY  +200', '#ffd23e', true));
   game.floats.push(makeFloatText(430, 500, '+240', '#ffc233', false));
   // Staged floats never fade: the cover is a frozen frame, not a live moment.
   for (const f of game.floats) f.life = 99;
@@ -102,15 +105,6 @@ function stageCover() {
     { 'BRASS ALLOY': 4, 'COPPER BOND': 2, 'GLASS STEEL': 1, 'STAR MASTERWORK': 1 },
     ['wide-magnet', 'coolant-coil', 'double-alloy'],
     seed,
-  );
-}
-
-function stageCoverB() {
-  stageBossClimax(
-    11, 5, 412870, 8, 'glass', 64,
-    { 'GLASS STEEL': 3, 'BRASS ALLOY': 3, 'COPPER BOND': 2 },
-    ['wide-magnet', 'hot-hands', 'phase-lens'],
-    seed + 101,
   );
 }
 
@@ -167,7 +161,6 @@ function stageEnd() {
 }
 
 if (shot === 'cover') stageCover();
-else if (shot === 'coverB') stageCoverB();
 else if (shot === 'title') stageTitle();
 else if (shot === 'choice') stageChoice();
 else if (shot === 'end') stageEnd();

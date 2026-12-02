@@ -17,7 +17,7 @@ export class Boss {
     this.hp = def.hp;
     this.phase = 1;
     this.x = VIEW_W / 2;
-    this.y = 212;
+    this.y = 236;
     this.w = 620;
     this.h = 250;
     this.t = 0;
@@ -72,7 +72,9 @@ export class Boss {
     this.flash = Math.max(0, this.flash - dt);
     this.slam = Math.max(0, this.slam - dt);
     // Slow hover-bob so the boss feels alive, not pasted on.
-    this.y = 212 + Math.sin(this.t * 0.9) * 7;
+    // y=236 leaves a clear band (top bar ends 64, slab top 111) for the
+    // nameplate pill to sit ABOVE the slab, never over the float text below.
+    this.y = 236 + Math.sin(this.t * 0.9) * 7;
     // The weak point orbits faster in later phases.
     const orbitSpeed = [0.55, 0.85, 1.25][this.phase - 1];
     this.weak.angle += orbitSpeed * dt;
@@ -164,22 +166,51 @@ export function drawBoss(ctx, boss) {
   }
 
   // Face: heavy brow, two big burning eyes, a furnace-grate mouth.
+  // The visor plate is gold-stroked so the face reads at a glance, and the
+  // eyes carry white-hot cores — a face, not a slit in a slab.
   const faceY = -h * 0.16;
-  ctx.fillStyle = '#1a0f06';
+  ctx.fillStyle = '#2a1608';
   ctx.beginPath();
   ctx.roundRect(-w * 0.26, faceY - 30, w * 0.52, 92, 16);
   ctx.fill();
-  // Eyes — wide and angry, brighter in later phases.
+  ctx.strokeStyle = '#ffd23e';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // Angry brow bars: bright gold, sloping down toward the centre.
+  ctx.strokeStyle = '#ffd23e';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.shadowColor = '#ffb347';
+  ctx.shadowBlur = 14;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(s * w * 0.26, faceY - 40);
+    ctx.lineTo(s * w * 0.07, faceY - 26);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  // Eyes — wide and angry, brighter in later phases, with white-hot cores.
   const eyeGlow = boss.phase === 3 ? '#fff3c4' : boss.def.face;
   ctx.shadowColor = eyeGlow;
-  ctx.shadowBlur = 26;
+  ctx.shadowBlur = 32;
   ctx.fillStyle = eyeGlow;
   for (const s of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(s * w * 0.2 - 44, faceY - 12);
-    ctx.lineTo(s * w * 0.2 + 44, faceY - 18);
-    ctx.lineTo(s * w * 0.2 + 34, faceY + 10);
-    ctx.lineTo(s * w * 0.2 - 34, faceY + 8);
+    ctx.moveTo(s * w * 0.2 - 58, faceY - 14);
+    ctx.lineTo(s * w * 0.2 + 58, faceY - 22);
+    ctx.lineTo(s * w * 0.2 + 48, faceY + 14);
+    ctx.lineTo(s * w * 0.2 - 48, faceY + 10);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // White-hot eye cores so the gaze reads even at thumbnail size.
+  ctx.fillStyle = '#fffbe8';
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(s * w * 0.2 - 30, faceY - 8);
+    ctx.lineTo(s * w * 0.2 + 30, faceY - 12);
+    ctx.lineTo(s * w * 0.2 + 24, faceY + 8);
+    ctx.lineTo(s * w * 0.2 - 24, faceY + 6);
     ctx.closePath();
     ctx.fill();
   }
@@ -190,6 +221,136 @@ export function drawBoss(ctx, boss) {
     const mx = -w * 0.14 + i * (w * 0.07);
     ctx.fillRect(mx, faceY + 36, w * 0.035, 20);
   }
+
+  // Chest core: a glowing faceted gem set in the lowest slab — the Titan's
+  // heart. A diamond, never a circle, so it can never be mistaken for the
+  // orbiting weak-point orb (which is round, ringed and labelled).
+  const coreY = h * 0.25;
+  ctx.save();
+  ctx.translate(0, coreY);
+  ctx.shadowColor = '#ffd23e';
+  ctx.shadowBlur = 30;
+  const cg = ctx.createRadialGradient(0, 0, 2, 0, 0, 30);
+  cg.addColorStop(0, '#fffbe8');
+  cg.addColorStop(0.55, '#ffd23e');
+  cg.addColorStop(1, '#ff8c1a');
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.moveTo(0, -28);
+  ctx.lineTo(22, 0);
+  ctx.lineTo(0, 28);
+  ctx.lineTo(-22, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#fff3c4';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(9, 0);
+  ctx.lineTo(0, 16);
+  ctx.lineTo(-9, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Arms: thick jointed slabs from the shoulders down to fisted hands.
+  // Hands stop inside the side panels (codex ends x=292, gauge starts 1008).
+  const shoulderY = -h * 0.2;
+  const handY = h * 0.24;
+  const handX = w * 0.47;
+  for (const s of [-1, 1]) {
+    const sx = s * w * 0.34;
+    const hx = s * handX;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#160c05';
+    ctx.lineWidth = 46;
+    ctx.beginPath();
+    ctx.moveTo(sx, shoulderY);
+    ctx.lineTo(hx, handY);
+    ctx.stroke();
+    ctx.strokeStyle = shade(boss.def.color, 1.2);
+    ctx.lineWidth = 34;
+    ctx.beginPath();
+    ctx.moveTo(sx, shoulderY);
+    ctx.lineTo(hx, handY);
+    ctx.stroke();
+    // Shoulder rivet.
+    ctx.fillStyle = '#ffd23e';
+    ctx.beginPath();
+    ctx.arc(sx, shoulderY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    // Fist.
+    ctx.fillStyle = shade(boss.def.color, 1.35);
+    ctx.beginPath();
+    ctx.arc(hx, handY, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd23e';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+  // Right fist grips a forge hammer, held upright against the body.
+  ctx.save();
+  ctx.translate(handX, handY);
+  ctx.rotate(0.22);
+  // Gold-edged handle so the hammer reads as HELD, not floating: the old
+  // dark handle vanished against the dark backdrop in the first render.
+  ctx.strokeStyle = '#ffd23e';
+  ctx.lineWidth = 17;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 6);
+  ctx.lineTo(0, -96);
+  ctx.stroke();
+  ctx.strokeStyle = '#8a7a66';
+  ctx.lineWidth = 11;
+  ctx.beginPath();
+  ctx.moveTo(0, 6);
+  ctx.lineTo(0, -96);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd23e';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, -58);
+  ctx.lineTo(0, -70);
+  ctx.stroke();
+  ctx.shadowColor = '#ffd23e';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#e8e2d8';
+  ctx.beginPath();
+  ctx.roundRect(-34, -128, 68, 38, 8);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#ffd23e';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#ff8c1a';
+  ctx.fillRect(-34, -96, 68, 6);
+  ctx.restore();
+  // Left fist cradles a molten ingot, glowing white-hot at its core.
+  ctx.save();
+  ctx.translate(-handX, handY);
+  ctx.shadowColor = '#ffb347';
+  ctx.shadowBlur = 22;
+  const ig = ctx.createLinearGradient(0, -16, 0, 16);
+  ig.addColorStop(0, '#fff3c4');
+  ig.addColorStop(0.5, '#ffd23e');
+  ig.addColorStop(1, '#ff8c1a');
+  ctx.fillStyle = ig;
+  ctx.beginPath();
+  ctx.moveTo(-28, -14);
+  ctx.lineTo(28, -14);
+  ctx.lineTo(20, 14);
+  ctx.lineTo(-20, 14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#fffbe8';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
 
   // Phase cracks: glowing fissures that multiply as the boss weakens.
   ctx.strokeStyle = boss.def.face;
@@ -236,15 +397,21 @@ export function drawBoss(ctx, boss) {
   ctx.textAlign = 'center';
   ctx.fillText(boss.weak.color.name, lx, ly + wr + 30);
 
-  // Boss name + phase bar, drawn under the body.
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  // Boss name + phase, in its own opaque pill ABOVE the slab — never below
+  // it, where rising float text used to cross it (R4 duel verdict). The pill
+  // sits in the clear band between the HUD top bar (ends 64) and the slab
+  // top (screen 111 at y=236): pill 71–101, clear of both.
+  ctx.fillStyle = 'rgba(16,7,2,0.94)';
   ctx.beginPath();
-  ctx.roundRect(-w * 0.3, h / 2 + 2, w * 0.6, 30, 8);
+  ctx.roundRect(-w * 0.3, -h / 2 - 40, w * 0.6, 30, 10);
   ctx.fill();
+  ctx.strokeStyle = '#ffd23e';
+  ctx.lineWidth = 2;
+  ctx.stroke();
   ctx.fillStyle = '#ffd23e';
   ctx.font = 'bold 15px Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(`${boss.def.name}  ·  PHASE ${boss.phase}/3`, 0, h / 2 + 22);
+  ctx.fillText(`${boss.def.name}  ·  PHASE ${boss.phase}/3`, 0, -h / 2 - 19);
 
   // HP bar.
   const barW = w * 0.56;

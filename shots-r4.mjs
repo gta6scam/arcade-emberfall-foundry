@@ -1,7 +1,6 @@
 // shots-r4.mjs — EMBERFALL FOUNDRY R4 screenshot driver (fresh, written this session).
 // Serves game/ over local HTTP, opens each staged scene (?shot=…) in a real
-// Chromium at 1280×720, and writes the four screenshots + a coverB staging
-// variant for the coordinator's A/B duel panel. No kit CLI, no submit —
+// Chromium at 1280×720, and writes the four screenshots. No kit CLI, no submit —
 // the coordinator bundles and submits. Usage: node shots-r4.mjs
 import http from 'node:http';
 import fs from 'node:fs';
@@ -53,7 +52,8 @@ const jobs = [
   { query: '?shot=title&seed=7', out: path.join(OUT_DIR, '2-title.jpg') },
   { query: '?shot=choice&seed=7', out: path.join(OUT_DIR, '3-choice.jpg') },
   { query: '?shot=end&seed=7', out: path.join(OUT_DIR, '4-end.jpg') },
-  { query: '?shot=coverB&seed=7', out: path.join(here, 'coverB.jpg') },
+  // R4 revision: coverB REMOVED — its boss was less readable and it carried
+  // the same nameplate/float collision. The cover is 1-cover.jpg only.
 ];
 
 const srv = await serve();
